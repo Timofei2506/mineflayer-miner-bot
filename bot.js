@@ -291,15 +291,31 @@ function makeMiner (cfg, version, endAt) {
     })
 
     bot.on('kicked', (reason) => console.log(`[${cfg.name}] кикнут: ${JSON.stringify(reason).slice(0, 120)}`))
-    bot.on('error', (err) => console.log(`[${cfg.name}] ошибка: ${err.message}`))
-    bot.on('end', (reason) => {
-      console.log(`[${cfg.name}] отключился (${reason || 'end'})`)
+
+    // Надёжное переподключение: на ЛЮБОЙ сбой (сервер выключен, троттлинг, зависший логин)
+    let closed = false
+    function scheduleReconnect (reason) {
+      if (closed) return
+      closed = true
+      try { bot.removeAllListeners() } catch (e) {}
+      console.log(`[${cfg.name}] вышел из игры (${reason})`)
       if (Date.now() < endAt) {
-        const wait = 15000 + Math.floor(Math.random() * 15000)
+        const wait = 30000 + Math.floor(Math.random() * 45000)
         console.log(`[${cfg.name}] переподключение через ${Math.round(wait / 1000)} сек...`)
         setTimeout(spawnBot, wait)
       }
+    }
+    bot.on('error', (err) => {
+      console.log(`[${cfg.name}] ошибка: ${err.message}`)
+      scheduleReconnect('ошибка: ' + err.message)
     })
+    bot.on('end', (reason) => scheduleReconnect(reason || 'end'))
+
+    // Watchdog: если не вошли за 90 секунд - пробуем заново
+    const watchdog = setTimeout(() => {
+      if (!bot.entity) scheduleReconnect('watchdog: не вошёл за 90 сек')
+    }, 90000)
+    bot.once('spawn', () => clearTimeout(watchdog))
 
     // ---------- команды владельца ----------
     bot.on('chat', (username, message) => {
