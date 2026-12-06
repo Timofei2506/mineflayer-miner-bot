@@ -1,0 +1,19 @@
+{
+  "name": "mineflayer-miner-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Бот-добытчик xbb для russiarus.aternos.me - рубит дерево, копает камень по команде владельца",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "mineflayer": "^4.39.0",
+    "mineflayer-pathfinder": "^2.4.5",
+    "mineflayer-collectblock": "^1.6.0",
+    "mineflayer-tool": "^1.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

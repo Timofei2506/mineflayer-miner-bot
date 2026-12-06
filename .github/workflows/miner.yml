@@ -1,0 +1,35 @@
+name: Miner xbb
+
+on:
+  workflow_dispatch:   # ручной запуск
+  schedule:
+    # каждые 4 часа - джоба живёт ~4ч, потом её перезапускает cron
+    - cron: '10 */4 * * *'
+
+concurrency:
+  group: minecraft-miner
+  cancel-in-progress: true
+
+jobs:
+  miner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Run miner bot
+        run: node index.js
+        env:
+          RUN_MINUTES: '235'
+          MC_HOST: russiarus.aternos.me
+          MC_PORT: '42731'
