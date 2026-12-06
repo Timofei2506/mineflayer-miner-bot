@@ -55,6 +55,20 @@ function parseCount (msg) {
 
 function sleep (ms) { return new Promise((r) => setTimeout(r, ms)) }
 
+// Правильный таймаут: НЕ засчитывать своё ожидание как успех, гасить поздние отказы
+function withTimeout (p, ms, onTimeout) {
+  p.catch(() => {}) // поздний отказ не должен ронять процесс
+  return Promise.race([
+    p.then(() => 'ok'),
+    sleep(ms).then(() => 'timeout')
+  ]).then((r) => {
+    if (r !== 'ok') {
+      try { if (onTimeout) onTimeout() } catch (e) {}
+      throw new Error(`timeout ${ms}ms`)
+    }
+  })
+}
+
 function makeMiner (cfg, version, endAt) {
   function spawnBot () {
     if (Date.now() > endAt) return
@@ -190,16 +204,41 @@ function makeMiner (cfg, version, endAt) {
     async function mineBatch (kind, need) {
       const label = KIND_LABEL[kind] || kind
       installDigPatch()
+      bot.pathfinder.movements.canDig = true // при добыче копать можно
       mineState.active = true
       mineState.kind = kind
       mineState.need = need
       mineState.done = 0
+      const startY = bot.entity ? bot.entity.position.y : 0
       bot.chat(`[xbb] копаю: ${label}, цель ${need} шт.`)
       const matcher = matcherFor(kind)
-      while (mineState.active && mineState.done < need && bot.entity && Date.now() < endAt) {
-        const positions = bot.findBlocks({ matching: matcher, maxDistance: cfg.mine.searchDistance, count: 8 })
-        if (!positions || positions.length === 0) {
-          bot.chat(`[xbb] не вижу ${label} рядом - иди туда, где есть, и повтори`)
+      const mineDeadline = Date.now() + 180000 // не дольше 3 минут на запрос
+      let fails = 0
+      while (mineState.active && mineState.done < need && bot.entity && Date.now() < endAt && Date.now() < mineDeadline) {
+        // упал в яму/пещеру - прекращаем, чтобы не копать глубже
+        if (bot.entity.position.y < startY - 4) {
+          bot.chat('[xbb] упал вниз - вылезаю обратно')
+          try {
+            await Promise.race([
+              bot.pathfinder.goto(new goals.GoalNear(bot.entity.position.x, startY, bot.entity.position.z, 1.5)).catch(() => {}),
+              sleep(8000)
+            ])
+            bot.pathfinder.setGoal(null)
+          } catch (e) { /* не вышло */ }
+          if (bot.entity.position.y < startY - 3) {
+            bot.chat('[xbb] сам не вылезу - нужна помощь')
+            break
+          }
+        }
+        // ближайшие блоки РЯДОМ и на уровне - не уходим в пещеры
+        const botPos = bot.entity.position
+        const all = bot.findBlocks({ matching: matcher, maxDistance: cfg.mine.searchDistance, count: 24 }) || []
+        const positions = all
+          .filter((p) => Math.abs(p.y - startY) <= (cfg.mine.yBand || 5))
+          .sort((a, b) => a.distanceTo(botPos) - b.distanceTo(botPos))
+          .slice(0, 4)
+        if (positions.length === 0) {
+          bot.chat(`[xbb] не вижу ${label} рядом - подойди к месту и повтори`)
           break
         }
         let progress = false
@@ -209,24 +248,29 @@ function makeMiner (cfg, version, endAt) {
           if (!block || !matcher(block)) continue
           // взять правильный инструмент
           try {
-            await Promise.race([
+            await withTimeout(
               new Promise((resolve, reject) => bot.tool.equipForBlock(block, {}, (err) => err ? reject(err) : resolve())),
-              sleep(10000)
-            ])
+              5000
+            ).catch(() => { /* без инструмента тоже попробуем */ })
           } catch (e) { console.log(`[${cfg.name}] инструмент: ${e.message}`) }
           try {
-            await Promise.race([
-              bot.collectBlock.collect(block, { ignoreNoPath: true }),
-              sleep(45000)
-            ])
+            // БЕЗ ignoreNoPath: недостижимый блок отпадает сразу
+            await withTimeout(
+              bot.collectBlock.collect(block),
+              12000,
+              () => { try { bot.collectBlock.cancelTask() } catch (e) {} }
+            )
             progress = true
+            fails = 0
             mineState.done++
             if (mineState.done % 16 === 0) bot.chat(`[xbb] ${label}: добыто ${mineState.done} из ${need}`)
           } catch (e) {
+            fails++
             console.log(`[${cfg.name}] не смог сломать ${block.name}: ${e.message}`)
+            if (fails >= 2) break
           }
         }
-        if (!progress) break // не двигается - выходим, чтобы не крутиться вечно
+        if (!progress || fails >= 2) break
       }
       const done = mineState.done
       mineState.active = false
