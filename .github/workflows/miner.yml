@@ -1,10 +1,7 @@
 name: Miner xbb
 
 on:
-  workflow_dispatch:   # ручной запуск
-  schedule:
-    # каждые 4 часа - джоба живёт ~4ч, потом её перезапускает cron
-    - cron: '10 */4 * * *'
+  workflow_dispatch:   # ТОЛЬКО вручную (автоотключено - защита от бана GitHub)
 
 concurrency:
   group: minecraft-miner
@@ -13,7 +10,7 @@ concurrency:
 jobs:
   miner:
     runs-on: ubuntu-latest
-    timeout-minutes: 280
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,6 +27,6 @@ jobs:
       - name: Run miner bot
         run: node index.js
         env:
-          RUN_MINUTES: '235'
+          RUN_MINUTES: '170'
           MC_HOST: russiarus.aternos.me
           MC_PORT: '42731'
